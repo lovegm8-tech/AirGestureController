@@ -1,0 +1,29 @@
+name: Clean old Actions build artifacts
+on:
+  push:
+    branches: [develop]
+    paths: ['.github/workflows/cleanup-build-artifacts.yml']
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove old build artifacts while keeping the newest two
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # This removes Actions artifacts only, never Releases or source files.
+          gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" --jq '.artifacts[] | [.id, .created_at, .name] | @tsv' |
+            sort -k2,2r > /tmp/artifacts.tsv
+          echo "Artifacts found: $(wc -l < /tmp/artifacts.tsv)"
+          tail -n +3 /tmp/artifacts.tsv | while IFS=$'\t' read -r id created name; do
+            echo "Deleting old artifact $id ($created, $name)"
+            gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+          done
+          echo "Retained two newest Actions artifacts; GitHub Releases remain untouched."
