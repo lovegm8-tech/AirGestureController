@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import tw.airgesture.transferbeta.core.*
 import java.lang.ref.WeakReference
 import java.util.ArrayDeque
@@ -27,8 +28,9 @@ import java.util.ArrayDeque
 class GlobalGrabAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile private var current: WeakReference<GlobalGrabAccessibilityService>? = null
-        @Volatile var foregroundPackage: String? = null
-            private set
+        @Volatile private var target = GestureDispatchGate.Target(null, 0)
+        val foregroundPackage: String? get() = target.packageName
+        fun foregroundSnapshot() = target
         @Volatile var isConnected = false
             private set
         @Volatile var gameForeground = false
@@ -40,23 +42,32 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
         // Avoid expensive Accessibility window-root Binder calls on every ML
         // inference. A real-root check still occurs before the media key fires.
         fun isYouTubeForeground(): Boolean = foregroundPackage == YOUTUBE
-        fun sendControl(command: FloatingControlRouter.Command, expectedTarget: String?, recognizedAt: Long) {
+        fun sendControl(command: FloatingControlRouter.Command, expected: GestureDispatchGate.Target, recognizedAt: Long) {
             val service = current?.get()
             if (service == null) {
                 lastControlStatus = "指令未執行：無障礙服務尚未連線"
                 return
             }
             service.main.post {
-                if (current?.get() === service &&
-                    SystemClock.uptimeMillis() - recognizedAt in 0..500L &&
-                    expectedTarget != null && expectedTarget == service.activeTargetPackage()) {
-                    if (command !in setOf(FloatingControlRouter.Command.TAP,
-                        FloatingControlRouter.Command.REPEAT_TAP, FloatingControlRouter.Command.MEDIA_PLAY_PAUSE) ||
-                        GlobalGestureService.fistStillFresh(SystemClock.uptimeMillis())) {
-                        service.executeControl(command)
-                    }
+                val connected = current?.get() === service && isConnected
+                // The own-app feedback badge and accessibility overlays are not
+                // foreground application transitions. Resolve the active APP
+                // window; refresh the cache if a real app changed.
+                val actual = if (connected) service.activeTargetPackage() else null
+                if (connected && actual != null) service.processForegroundWindow(actual)
+                val now = SystemClock.uptimeMillis()
+                val needsFist = command == FloatingControlRouter.Command.TAP ||
+                    command == FloatingControlRouter.Command.REPEAT_TAP ||
+                    command == FloatingControlRouter.Command.MEDIA_PLAY_PAUSE
+                when (GestureDispatchGate.decide(connected, expected, target, actual,
+                        recognizedAt, now, needsFist, GlobalGestureService.fistStillFresh(now))) {
+                    GestureDispatchGate.Result.ALLOW -> service.executeControl(command, actual)
+                    GestureDispatchGate.Result.SERVICE_DISCONNECTED -> lastControlStatus = "指令未執行：無障礙服務已中斷"
+                    GestureDispatchGate.Result.TARGET_UNKNOWN -> lastControlStatus = "指令未執行：未確認前景 App"
+                    GestureDispatchGate.Result.TARGET_CHANGED -> lastControlStatus = "前景 App 已變更，請重新做手勢"
+                    GestureDispatchGate.Result.EXPIRED -> lastControlStatus = "指令逾時，請重新做手勢"
+                    GestureDispatchGate.Result.FIST_LOST -> lastControlStatus = "握拳已鬆開或追蹤中斷"
                 }
-                else lastControlStatus = "指令未執行：無障礙服務已中斷"
             }
         }
         fun setPalm(snapshot:PalmPositionTracker.Snapshot?) {
@@ -92,13 +103,24 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var pendingGameExit: Runnable? = null
     private var tapInFlight = false
+    private var inFlightSince = 0L
+    private fun busy(): Boolean {
+        if (!tapInFlight) return false
+        if (SystemClock.uptimeMillis() - inFlightSince > 2000L) {
+            tapInFlight = false
+            heldTarget = null
+            GlobalGestureService.cancelHeldGesture()
+            lastControlStatus = "上一指令未收到系統回覆，請重新做手勢"
+        } else lastControlStatus = "上一指令執行中"
+        return true
+    }
     private var heldTarget: String? = null
     override fun onServiceConnected() {
         super.onServiceConnected()
         current = WeakReference(this)
         isConnected = true
         lastControlStatus = "無障礙服務已連線，等待手勢操作"
-        rootInActiveWindow?.packageName?.toString()?.let { processForegroundWindow(it) }
+        activeTargetPackage()?.let { processForegroundWindow(it) }
     }
 
     /** Only query Android's game category when a foreground window changes. */
@@ -121,7 +143,7 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
             heldTarget = null
             GlobalGestureService.cancelHeldGesture()
         }
-        foregroundPackage = pkg
+        if (target.packageName != pkg) target = GestureDispatchGate.Target(pkg, target.revision + 1)
         if (isGameApplication(pkg)) {
             pendingGameExit?.let(main::removeCallbacks)
             pendingGameExit = null
@@ -135,9 +157,7 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
             // reopening the front camera, avoiding focus-related flapping.
             val exit = Runnable {
                 pendingGameExit = null
-                val currentPkg = rootInActiveWindow?.packageName?.toString()
-                    ?.takeUnless(GameForegroundPolicy::isTransientWindow)
-                    ?: foregroundPackage
+                val currentPkg = activeTargetPackage() ?: foregroundPackage
                 if (!currentPkg.isNullOrBlank() && !isGameApplication(currentPkg)) {
                     gameForeground = false
                     GlobalGestureService.onGameForegroundChanged(false)
@@ -151,12 +171,11 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Observe only window transitions; never poll other apps' content.
         if (event == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            event.packageName?.toString()?.let { processForegroundWindow(it) }
-        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            rootInActiveWindow?.packageName?.toString()?.let {
-                if (it != foregroundPackage) processForegroundWindow(it)
-            }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            // Do NOT use event.packageName: our overlays generate those
+            // events too (often immediately after the first successful swipe).
+            activeTargetPackage()?.let { processForegroundWindow(it) }
         }
     }
     override fun onInterrupt() {
@@ -169,13 +188,29 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
         (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(it)
     }
 
-    private fun activeTargetPackage(): String? =
-        rootInActiveWindow?.packageName?.toString() ?: foregroundPackage
+    private fun activeTargetPackage(): String? {
+        return try {
+            val all = windows
+            // A focused system window (notification shade/lock UI) is not
+            // an app underneath it. Never dispatch through such a surface.
+            if (all.any { it.isFocused && it.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                    GameForegroundPolicy.isTransientWindow(it.root?.packageName?.toString()) }) return null
+            val app = all.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }
+                ?: all.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+            val candidate = app?.root?.packageName?.toString()
+            if (!candidate.isNullOrBlank()) return candidate.takeUnless(GameForegroundPolicy::isTransientWindow)
+            // Some devices omit interactive windows briefly. Only trust a
+            // real application root if its window type can still be verified.
+            val root = rootInActiveWindow ?: return null
+            val window = all.firstOrNull { it.id == root.windowId } ?: root.window
+            if (window?.type != AccessibilityWindowInfo.TYPE_APPLICATION) return null
+            root.packageName?.toString()?.takeUnless(GameForegroundPolicy::isTransientWindow)
+        } catch (_: Exception) { null }
+    }
 
-    private fun controlAllowed(): Boolean {
+    private fun controlAllowed(active: String? = activeTargetPackage()): Boolean {
         val power = getSystemService(POWER_SERVICE) as PowerManager
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
-        val active = activeTargetPackage()
         val locked = !power.isInteractive || keyguard.isKeyguardLocked
         val ownSettings = active == packageName && !GestureTestActivity.isVisible
         val inGame = FloatingSettings.pauseInGames(this) &&
@@ -192,8 +227,9 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
     }
 
     private fun performControlTap(x: Float, y: Float) {
-        if (!controlAllowed() || tapInFlight) return
+        if (!controlAllowed() || busy()) return
         tapInFlight = true
+        inFlightSince = SystemClock.uptimeMillis()
         val stroke = GestureDescription.StrokeDescription(
             Path().apply { moveTo(x, y) }, 0L, 80L
         )
@@ -258,8 +294,9 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
         if (size.x <= 0 || size.y <= 0) return
         val x = YouTubeShortsPolicy.tapX(size.x)
         val y = YouTubeShortsPolicy.tapY(size.y)
-        if (tapInFlight) return
+        if (busy()) return
         tapInFlight = true
+        inFlightSince = SystemClock.uptimeMillis()
         val stroke = GestureDescription.StrokeDescription(
             Path().apply { moveTo(x, y) }, 0L, 75L
         )
@@ -284,16 +321,15 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
             FloatingControlRouter.Command.MEDIA_PLAY_PAUSE)
     }
 
-    private fun executeControl(command: FloatingControlRouter.Command) {
-        if (!controlAllowed()) return
+    private fun executeControl(command: FloatingControlRouter.Command, actualForeground: String?) {
+        if (!controlAllowed(actualForeground)) return
         // Live window check at the actual dispatch point: the camera's cached
         // foreground app can be outdated by status/share overlays.
-        val actualForeground = activeTargetPackage()
         val resolved = ControlTargetPolicy.commandForForeground(command, actualForeground)
         if (resolved == FloatingControlRouter.Command.REPEAT_TAP &&
             (actualForeground == YOUTUBE || (heldTarget != actualForeground &&
                 FloatingSettings.singleEnabled(this)))) return
-        if (tapInFlight) return
+        if (busy()) return
         if (resolved == FloatingControlRouter.Command.TAP) heldTarget = actualForeground
         else if (resolved != FloatingControlRouter.Command.REPEAT_TAP) heldTarget = null
         if (resolved == FloatingControlRouter.Command.MEDIA_PLAY_PAUSE) {
@@ -354,6 +390,7 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
             else -> return
         }
         tapInFlight = true
+        inFlightSince = SystemClock.uptimeMillis()
         val sent = dispatchGesture(GestureDescription.Builder().addStroke(
             GestureDescription.StrokeDescription(path, 0L, duration)
         ).build(), object : GestureResultCallback() {
@@ -390,7 +427,7 @@ class GlobalGrabAccessibilityService : AccessibilityService() {
         if (current?.get() === this) current = null
         isConnected = false
         lastControlStatus = "無障礙服務已中斷"
-        foregroundPackage = null
+        target = GestureDispatchGate.Target(null, target.revision + 1)
         super.onDestroy()
     }
 }

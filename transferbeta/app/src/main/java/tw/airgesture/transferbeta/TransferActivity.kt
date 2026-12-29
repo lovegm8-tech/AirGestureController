@@ -156,7 +156,8 @@ class TransferActivity : ComponentActivity() {
             !GlobalGrabAccessibilityService.isConnected -> "待命 · 請開啟無障礙服務"
             GlobalGestureService.isPausedForGame -> "遊戲中 · 暫停"
             else -> "執行中 · " + GlobalGestureService.lastPose
-        } + "\n" + GlobalGrabAccessibilityService.lastControlStatus
+        } + "\n" + GlobalGrabAccessibilityService.lastControlStatus +
+            "\n辨識：${GlobalGestureService.inferences} 次 · 指令：${GlobalGestureService.actionCount} 次"
     }
     private fun buildHome() {
         root=LinearLayout(this).apply {

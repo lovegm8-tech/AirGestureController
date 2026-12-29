@@ -524,6 +524,7 @@ class GlobalGestureService : LifecycleService() {
         }
         if (!power.shouldInfer(now, movement)) return
         inferences++
+        val targetBefore = GlobalGrabAccessibilityService.foregroundSnapshot()
         val image = frameToBitmap(frame)
         try {
             val result = recognizer?.recognizeForVideo(BitmapImageBuilder(image).build(), now)
@@ -595,16 +596,26 @@ class GlobalGestureService : LifecycleService() {
             }
             val index = if (pose == "Pointing_Up" && marks != null &&
                 marks.size > 8) marks[8] else null
-            confirmedFistAt = if (pose == "Closed_Fist" && px != null && py != null && trustedScore >= .58f) now else -1L
-            val foreground = GlobalGrabAccessibilityService.foregroundPackage
+            val completedAt = SystemClock.uptimeMillis()
+            val foreground = GlobalGrabAccessibilityService.foregroundSnapshot()
+            if (foreground != targetBefore || completedAt - now > 1500L ||
+                !isActive || gameSuspended || !gestureCameraEnabled) {
+                confirmedFistAt = -1L
+                unified.reset()
+                lastGestureAction = "畫面切換或辨識過慢，等待下一個手勢"
+                return
+            }
+            // Timing guard measures time since recognition completed, not
+            // time spent converting the camera frame and running MediaPipe.
+            confirmedFistAt = if (pose == "Closed_Fist" && px != null && py != null && trustedScore >= .58f) completedAt else -1L
             val output = unified.accept(pose, trustedScore, px, py,
                 index?.let { 1f - it.x() }, index?.y(), now,
-                GlobalGrabAccessibilityService.isYouTubeForeground(), foreground, name,
+                foreground.packageName == "com.google.android.youtube", foreground.packageName, name,
                 palmFacing)
             output.command?.let { command ->
                 actionCount++
                 lastGestureAction = "隔空操作指令：" + command.name
-                GlobalGrabAccessibilityService.sendControl(command, foreground, now)
+                GlobalGrabAccessibilityService.sendControl(command, foreground, completedAt)
             }
             // The old code posted null overlay updates to the main thread on
             // every recognition. Hide only once when a visible pointer leaves.

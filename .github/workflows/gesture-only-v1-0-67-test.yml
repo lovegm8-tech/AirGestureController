@@ -1,6 +1,6 @@
-name: Gesture Only v1.0.67 Signed Test APK
+name: Gesture Only v1.0.68 Signed Test APK
 
-# One-time user-approved test build; never builds on main or the previous integration branch.
+# User-requested v1.0.68 regression test build; never builds on main or the previous integration branch.
 on:
   push:
     branches:

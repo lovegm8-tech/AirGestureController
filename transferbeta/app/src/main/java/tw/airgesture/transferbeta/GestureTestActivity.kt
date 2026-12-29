@@ -20,7 +20,7 @@ class GestureTestActivity : Activity() {
     private lateinit var telemetry: TextView
     private val ticker = object : Runnable {
         override fun run() {
-            telemetry.text = "辨識：${GlobalGestureService.lastPose}\n連點／單點完成：${GlobalGestureService.confirmedTapCount}\n${GlobalGrabAccessibilityService.lastControlStatus}"
+            telemetry.text = "辨識：${GlobalGestureService.lastPose} · ${GlobalGestureService.inferences} 次\n指令：${GlobalGestureService.actionCount} 次 · 連點／單點完成：${GlobalGestureService.confirmedTapCount}\n${GlobalGrabAccessibilityService.lastControlStatus}"
             main.postDelayed(this, 250L)
         }
     }
