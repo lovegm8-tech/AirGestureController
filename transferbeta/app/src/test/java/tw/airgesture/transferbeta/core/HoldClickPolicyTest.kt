@@ -38,4 +38,15 @@ class HoldClickPolicyTest {
         assertNull(p.observe("Closed_Fist",1200,"a",true))
         assertEquals(HoldClickPolicy.Action.REPEAT,p.observe("Closed_Fist",1350,"a",true))
     }
+    @Test fun briefTrackedTransitionBeforeFistCanStillClickButNotDuringRepeat() {
+        val p = HoldClickPolicy()
+        p.observe("Open_Palm",0,"a",true)
+        p.observe("Open_Palm",100,"a",true)
+        p.observe("Tracked_Transition",200,"a",true)
+        p.observe("Closed_Fist",300,"a",true)
+        assertEquals(HoldClickPolicy.Action.SINGLE,p.observe("Closed_Fist",400,"a",true))
+        assertNull(p.observe("Tracked_Transition",500,"a",true))
+        assertNull(p.observe("Closed_Fist",600,"a",true))
+        assertNull(p.observe("Closed_Fist",1200,"a",true))
+    }
 }

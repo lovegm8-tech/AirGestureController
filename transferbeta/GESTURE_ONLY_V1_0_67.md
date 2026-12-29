@@ -25,3 +25,10 @@ component、原簽章及版本歷史。沒有產出或發布 APK。
 `gradle :app:testDebugUnitTest` 只編譯並執行單元測試，不 assemble、簽章、上傳或發布。
 實機仍需之後另經授權產出同簽章 APK，再確認前鏡頭辨識、鎖屏／解鎖、YouTube、
 連點與滑動衝突、App 切換和省電設定效果。
+
+### 本次驗證
+
+- Kotlin/JVM 的 retained gesture tests：94 項通過（包含握拳連點、追蹤中斷、切換 App、YouTube 單次、省電自訂）。
+- 使用 Android 35 SDK 和專案所列 AndroidX、MediaPipe 依賴 JAR/AAR 的類別檔，獨立 Kotlin 2.1.20 編譯全部 Android 原始碼成功；AAPT2 資源編譯成功。
+- 完整 Gradle 單元測試流程在此環境無法解析原有 AGP 8.7.3 plugin，未變更專案 AGP／Kotlin 版本以迴避問題；尚須在正常 Android Gradle 環境確認依賴、Manifest 合併及正式編譯。
+- 未產出 APK、未簽章、未合併或觸發 release。

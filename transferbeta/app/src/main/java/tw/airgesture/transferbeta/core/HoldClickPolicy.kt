@@ -37,6 +37,12 @@ class HoldClickPolicy(
             palmAt = now
             return null
         }
+        if (shape == "Tracked_Transition" && armed && fistSince < 0 &&
+            palmAt >= 0 && now >= palmAt && now - palmAt <= 260L) {
+            // A brief uncertain frame while closing the palm can retain arming.
+            // Once a fist starts, any loss cancels it immediately.
+            return null
+        }
         if (shape != "Closed_Fist") {
             reset()
             return null

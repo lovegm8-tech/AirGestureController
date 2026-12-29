@@ -115,7 +115,12 @@ class FloatingControlRouter(
             }
         }
         var action: Command? = when (click.observe(
-            if (!swipeSuppressed && validHandPosition && (shape != "Open_Palm" || palmFacingForSwipe)) shape else null,
+            when {
+                swipeSuppressed || !validHandPosition -> null
+                shape == "Open_Palm" && !palmFacingForSwipe -> null
+                mayTrackUncertainHand && (shape == null || shape == "None") -> "Tracked_Transition"
+                else -> shape
+            },
             nowMs, foreground, !youtubeForeground
         )) {
             HoldClickPolicy.Action.SINGLE -> if (youtubeForeground) Command.MEDIA_PLAY_PAUSE else Command.TAP
