@@ -10,8 +10,8 @@ package tw.airgesture.transferbeta.core
 object ControlSwipeGeometry {
     data class Horizontal(val startX: Float, val endX: Float)
 
-    fun inAppLeftSwipe(screenWidth: Int): Horizontal {
+    fun inAppLeftSwipe(screenWidth: Int, amount: Float = .60f): Horizontal {
         require(screenWidth > 0) { "Screen width must be positive" }
-        return Horizontal(startX = screenWidth * .80f, endX = screenWidth * .20f)
+        return Horizontal(startX = screenWidth * (.50f + amount.coerceIn(.2f, .7f)/2f), endX = screenWidth * (.50f - amount.coerceIn(.2f,.7f)/2f))
     }
 }

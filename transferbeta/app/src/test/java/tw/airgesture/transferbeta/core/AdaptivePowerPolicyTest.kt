@@ -109,18 +109,6 @@ class AdaptivePowerPolicyTest {
         assertTrue(quick.shouldInfer(1215L))
     }
 
-    @Test fun receivingOfferDoesNotRequireWaitingForDeepIdle() {
-        val p = AdaptivePowerPolicy()
-        p.start(); p.screenChanged(true)
-        assertTrue(p.shouldInfer(0L))
-        p.setReceiverAwaiting(true)
-        assertEquals(AdaptivePowerPolicy.Mode.ACTIVE, p.mode(1_000_000L))
-        assertTrue(p.shouldInfer(1_000_000L))
-        assertTrue(p.shouldInfer(1_000_165L))
-        p.setReceiverAwaiting(false)
-        assertEquals(AdaptivePowerPolicy.Mode.ECO, p.mode(1_000_166L))
-    }
-
     @Test fun afterBriefBurstSteadyHandReturnsToNormalActiveCadence() {
         val p = AdaptivePowerPolicy()
         p.start(); p.screenChanged(true)
@@ -164,7 +152,6 @@ class AdaptivePowerPolicyTest {
     @Test fun screenOffStopsInferenceAndScreenOnResumes() {
         val p = AdaptivePowerPolicy()
         p.start(); p.screenChanged(true)
-        p.setReceiverAwaiting(true)
         assertTrue(p.shouldInfer(100L))
         p.screenChanged(false)
         assertEquals(AdaptivePowerPolicy.Mode.STOPPED, p.mode(200L))
@@ -173,5 +160,29 @@ class AdaptivePowerPolicyTest {
         assertTrue(p.shouldInfer(202L))
         p.stop()
         assertEquals(AdaptivePowerPolicy.Mode.STOPPED, p.mode(203L))
+    }
+    @Test fun customPowerTuningControlsCadenceAndKeepAlive() {
+        val p = AdaptivePowerPolicy()
+        p.setTuning(AdaptivePowerPolicy.Tuning(200,1200,600,2800))
+        p.start(); p.screenChanged(true)
+        assertTrue(p.shouldInfer(0))
+        assertFalse(p.shouldInfer(1199))
+        assertTrue(p.shouldInfer(1200))
+        p.observeHand(true,1200)
+        assertFalse(p.shouldInfer(1399))
+        assertTrue(p.shouldInfer(1400))
+        assertEquals(AdaptivePowerPolicy.Mode.ECO,p.mode(1801))
+        p.screenChanged(false)
+        assertFalse(p.shouldInfer(2000))
+    }
+    @Test fun disablingCustomUsesPresetAgain() {
+        val p = AdaptivePowerPolicy()
+        p.setPowerMode(0)
+        p.setTuning(AdaptivePowerPolicy.Tuning(200,1000,600,2800))
+        p.setTuning(null)
+        p.start(); p.screenChanged(true)
+        assertTrue(p.shouldInfer(0))
+        assertFalse(p.shouldInfer(1000))
+        assertTrue(p.shouldInfer(1950))
     }
 }

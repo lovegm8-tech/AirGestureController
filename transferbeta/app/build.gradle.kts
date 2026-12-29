@@ -13,8 +13,8 @@ android {
         applicationId = "tw.airgesture.transferbeta"
         minSdk = 29
         targetSdk = 35
-        versionCode = 79
-        versionName = "1.0.66"
+        versionCode = 80
+        versionName = "1.0.67"
         // Keep only arm64-v8a for the supported Android devices.
         ndk { abiFilters += setOf("arm64-v8a") }
     }
@@ -38,10 +38,6 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("com.google.mediapipe:tasks-vision:1.0.0")
-    implementation("com.google.android.gms:play-services-nearby:19.3.0")
-    implementation("androidx.media3:media3-transformer:1.8.1")
-    implementation("androidx.media3:media3-effect:1.8.1")
-    implementation("androidx.media3:media3-common:1.8.1")
     // One upgrade-cycle only: cancels WorkManager jobs scheduled by the retired updater.
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")

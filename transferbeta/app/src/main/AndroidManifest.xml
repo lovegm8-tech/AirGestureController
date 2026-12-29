@@ -1,27 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET"/>
-    <uses-permission android:name="android.permission.NFC"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <uses-permission android:name="android.permission.BLUETOOTH"/>
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE"/>
-    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"/>
     <uses-feature android:name="android.hardware.camera.front" android:required="true"/>
-    <!-- NFC is an optional experiment: unsupported phones retain all gesture/transfer features. -->
-    <uses-feature android:name="android.hardware.nfc" android:required="false"/>
-    <uses-feature android:name="android.hardware.nfc.hce" android:required="false"/>
     <!-- Visibility of launchable apps is enough to query CATEGORY_GAME;
          no broad QUERY_ALL_PACKAGES or usage-access permission needed. -->
     <queries>
@@ -47,60 +31,10 @@
             </intent-filter>
         </activity>
         <activity android:name=".GestureTestActivity" android:exported="false" />
-        <activity android:name=".NfcProbeActivity" android:exported="false" />
-        <!-- Separate explicit NFC share target. Existing AirGrab sharing stays unchanged. -->
-        <activity
-            android:name=".NfcShareActivity"
-            android:exported="true"
-            android:label="懸浮操作 · NFC 碰一碰"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar"
-            android:excludeFromRecents="true">
-            <intent-filter>
-                <action android:name="android.intent.action.SEND"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="*/*"/>
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND_MULTIPLE"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="*/*"/>
-            </intent-filter>
-        </activity>
-        <service
-            android:name=".NfcTapCardService"
-            android:exported="true"
-            android:permission="android.permission.BIND_NFC_SERVICE">
-            <intent-filter>
-                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE"/>
-            </intent-filter>
-            <meta-data
-                android:name="android.nfc.cardemulation.host_apdu_service"
-                android:resource="@xml/nfc_tap_hce"/>
-        </service>
-        <!-- Transparent separate Sharesheet task: only this receives external
-             ACTION_SEND and ACTION_SEND_MULTIPLE. It never constructs or reveals the AirGrab dashboard. -->
-        <activity
-            android:name=".ShareReceiverActivity"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:taskAffinity=""
-            android:excludeFromRecents="true">
-            <intent-filter>
-                <action android:name="android.intent.action.SEND"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="*/*"/>
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND_MULTIPLE"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="*/*"/>
-            </intent-filter>
-        </activity>
         <service
             android:name=".GlobalGestureService"
             android:exported="false"
-            android:foregroundServiceType="camera|connectedDevice" />
+            android:foregroundServiceType="camera" />
         <service
             android:name=".GlobalGrabAccessibilityService"
             android:exported="true"

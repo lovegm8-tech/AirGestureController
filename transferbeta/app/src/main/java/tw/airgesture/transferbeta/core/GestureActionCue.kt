@@ -14,10 +14,7 @@ object GestureActionCuePolicy {
             FloatingControlRouter.Command.TAP -> GestureActionCue("●", "點擊")
             FloatingControlRouter.Command.MEDIA_PLAY_PAUSE ->
                 GestureActionCue("⏯", "播放／暫停")
-            // Sending and receiving have their own status animations, which
-            // also distinguish 'capture started' from 'transfer succeeded'.
-            FloatingControlRouter.Command.SEND,
-            FloatingControlRouter.Command.RECEIVE -> null
+            FloatingControlRouter.Command.REPEAT_TAP -> null // avoid animation on every repeat
         }
 
     fun forPointerDwell(): GestureActionCue = GestureActionCue("◎", "食指點擊")

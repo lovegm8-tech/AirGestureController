@@ -25,8 +25,7 @@ class GestureActionCuePolicyTest {
         assertEquals("食指點擊", GestureActionCuePolicy.forPointerDwell().label)
     }
 
-    @Test fun transferNeverGetsMisleadingControlSuccessCue() {
-        assertNull(GestureActionCuePolicy.forControl(FloatingControlRouter.Command.SEND))
-        assertNull(GestureActionCuePolicy.forControl(FloatingControlRouter.Command.RECEIVE))
+    @Test fun repeatsDoNotTriggerContinuousAnimation() {
+        assertNull(GestureActionCuePolicy.forControl(FloatingControlRouter.Command.REPEAT_TAP))
     }
 }

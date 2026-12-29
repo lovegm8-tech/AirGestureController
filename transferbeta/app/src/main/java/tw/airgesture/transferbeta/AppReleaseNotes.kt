@@ -11,6 +11,7 @@ internal object AppReleaseNotes {
     internal data class Entry(val version: String, val summary: String)
 
     val entries: List<Entry> = listOf(
+        Entry("1.0.67", "純手勢操作開發版：移除跨裝置傳檔及 NFC，張掌握拳單點、保持握拳連點、鬆手停止；新增手勢獨立開關、細部調整與省電辨識間隔微調，保留鎖屏相機釋放及遊戲暫停。尚未產出 APK 或實機驗證。"),
         Entry("1.0.66", "調整省電待命的輕量影像動態採樣為每 100 毫秒，動態喚醒 AI 驗證窗口延長至 750 毫秒；保留原手勢判定、NFC 與 Nearby 邏輯。"),
         Entry("1.0.65", "修正前鏡頭手勢與附近傳檔開關在首頁刷新後無法切換；延後未驗證的省電喚醒調整，NFC 邏輯不變。"),
         Entry("1.0.64", "依使用者決定移除懸浮翻譯、OCR／ASR／NLLB 模型管理與相關權限及依賴；保留手勢操作、NFC 碰一碰、Nearby 傳檔與原有簽章更新機制。"),

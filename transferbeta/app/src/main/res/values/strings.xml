@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">懸浮操作</string>
-  <string name="global_grab_accessibility_description">可在其他 App 執行隔空滑動與點擊；僅在使用者主動握拳 2 秒抓取後讀取分享內容。不持續記錄畫面，無法繞過原始檔案存取權限。</string>
+  <string name="global_grab_accessibility_description">可在其他 App 執行使用者主動觸發的隔空滑動、點擊與游標操作，不擷取或傳送檔案。</string>
 </resources>

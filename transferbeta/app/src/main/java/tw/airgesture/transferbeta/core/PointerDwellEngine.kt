@@ -10,7 +10,8 @@ import kotlin.math.abs
 class PointerDwellEngine(
     private val dwellMs: Long = 2000L,
     private val holdRadius: Float = .045f,
-    private val rearmDistance: Float = .12f
+    private val rearmDistance: Float = .12f,
+    private val smoothing: Float = .45f
 ) {
     data class Result(val x: Float, val y: Float, val progress: Float, val click: Boolean)
     private var anchorX: Float? = null
@@ -40,8 +41,8 @@ class PointerDwellEngine(
         }
         if (lastTime != Long.MIN_VALUE && nowMs < lastTime) reset()
         lastTime = nowMs
-        val px = (smoothX?.let { it * .55f + x * .45f } ?: x).coerceIn(0f, 1f)
-        val py = (smoothY?.let { it * .55f + y * .45f } ?: y).coerceIn(0f, 1f)
+        val px = (smoothX?.let { it * (1f - smoothing) + x * smoothing } ?: x).coerceIn(0f, 1f)
+        val py = (smoothY?.let { it * (1f - smoothing) + y * smoothing } ?: y).coerceIn(0f, 1f)
         smoothX = px
         smoothY = py
 

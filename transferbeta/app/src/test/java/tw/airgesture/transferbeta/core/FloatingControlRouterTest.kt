@@ -7,123 +7,56 @@ class FloatingControlRouterTest {
     private fun step(
         r: FloatingControlRouter,
         pose: String, time: Long,
-        offer: Boolean = false, youtube: Boolean = false,
+        youtube: Boolean = false, foreground: String? = null,
         px: Float? = .5f, py: Float? = .5f,
         ix: Float? = null, iy: Float? = null
-    ) = r.accept(pose, .90f, px, py, ix, iy, time, offer, youtube)
+    ) = r.accept(pose, .90f, px, py, ix, iy, time, youtube, foreground)
 
-    @Test fun directFistHeldOnePointFiveSecondsTapsExactlyOnce() {
+    @Test fun directFistNeverClicks() {
         val r = FloatingControlRouter()
-        val outputs = (0..36).map {
-            step(r, "Closed_Fist", 1000L + 100L * it).command
-        }
-        assertTrue(outputs.take(15).all { it == null })
-        assertEquals(FloatingControlRouter.Command.TAP, outputs[15])
-        assertEquals(1, outputs.count { it == FloatingControlRouter.Command.TAP })
-        assertFalse(outputs.contains(FloatingControlRouter.Command.SEND))
+        assertTrue((0..36).all { step(r,"Closed_Fist",1000L+100L*it).command==null })
     }
 
-    @Test fun directFistMustNotTapBeforeExactlyFifteenHundredMillis() {
+    @Test fun palmFistSingleAndRepeatStopsOnRelease() {
         val r = FloatingControlRouter()
-        for (i in 0..14) {
-            assertNull(step(r, "Closed_Fist", 1000L + i * 100L).command)
-        }
-        assertNull(step(r, "Closed_Fist", 2499L).command)
-        assertEquals(FloatingControlRouter.Command.TAP,
-            step(r, "Closed_Fist", 2500L).command)
-        assertNull(step(r, "Closed_Fist", 2600L).command)
+        step(r,"Open_Palm",1000)
+        step(r,"Open_Palm",1100)
+        assertNull(step(r,"Closed_Fist",1200).command)
+        assertEquals(FloatingControlRouter.Command.TAP,step(r,"Closed_Fist",1300).command)
+        assertNull(step(r,"Closed_Fist",1500).command)
+        assertEquals(FloatingControlRouter.Command.REPEAT_TAP,step(r,"Closed_Fist",1800).command)
+        assertNull(step(r,"Closed_Fist",1900).command)
+        assertEquals(FloatingControlRouter.Command.REPEAT_TAP,step(r,"Closed_Fist",2000).command)
+        assertNull(step(r,"Open_Palm",2100).command)
+        assertNull(step(r,"Closed_Fist",2200).command)
+        assertNull(step(r,"Closed_Fist",2800).command)
     }
 
-    @Test fun directFistInYoutubeSendsMediaCommandAndNotTap() {
-        val r = FloatingControlRouter()
-        val outputs = (0..35).map {
-            step(r, "Closed_Fist", 1000L + it * 100L, youtube = true).command
-        }
-        assertTrue(outputs.take(15).all { it == null })
-        assertEquals(FloatingControlRouter.Command.MEDIA_PLAY_PAUSE, outputs[15])
-        assertEquals(1, outputs.count {
-            it == FloatingControlRouter.Command.MEDIA_PLAY_PAUSE
-        })
-        assertFalse(outputs.contains(FloatingControlRouter.Command.TAP))
+    @Test fun youtubeSingleMediaWithoutRepeat() {
+        val r=FloatingControlRouter()
+        step(r,"Open_Palm",1000,youtube=true)
+        step(r,"Open_Palm",1100,youtube=true)
+        step(r,"Closed_Fist",1200,youtube=true)
+        assertEquals(FloatingControlRouter.Command.MEDIA_PLAY_PAUSE,step(r,"Closed_Fist",1300,youtube=true).command)
+        assertTrue((14..30).all { step(r,"Closed_Fist",it*100L,youtube=true).command==null })
     }
 
-    @Test fun palmThenFistGrabsImmediatelyAndBlocksLaterLongHoldTap() {
-        val r = FloatingControlRouter()
-        step(r, "Open_Palm", 1000L)
-        step(r, "Open_Palm", 1100L)
-        assertNull(step(r, "Closed_Fist", 1200L).command)
-        assertEquals(FloatingControlRouter.Command.SEND,
-            step(r, "Closed_Fist", 1300L).command)
-        val tail = (14..48).map {
-            step(r, "Closed_Fist", 1000L + it * 100L).command
-        }
-        assertTrue(tail.all { it == null })
-        assertNull(step(r, "Open_Palm", 5000L).command)
-        assertNull(step(r, "Open_Palm", 5100L).command)
+    @Test fun lostHandRequiresFreshPalm() {
+        val r=FloatingControlRouter()
+        step(r,"Open_Palm",1000);step(r,"Open_Palm",1100)
+        step(r,"Closed_Fist",1200);step(r,"Closed_Fist",1300)
+        step(r,"None",1400,px=null,py=null)
+        assertTrue((15..40).all { step(r,"Closed_Fist",it*100L).command==null })
     }
 
-    @Test fun shortOrNoisePalmDoesNotAccidentallyGrab() {
-        val r = FloatingControlRouter()
-        step(r, "Open_Palm", 900L)
-        assertNull(step(r, "Closed_Fist", 1000L).command)
-        val outputs = (1..25).map {
-            step(r, "Closed_Fist", 1000L + 100L * it).command
-        }
-        assertEquals(1, outputs.count { it == FloatingControlRouter.Command.TAP })
-        assertFalse(outputs.contains(FloatingControlRouter.Command.SEND))
-    }
-
-    @Test fun fistThenPalmReceivesWhenOfferIsWaiting() {
-        val r = FloatingControlRouter()
-        val events = (0..26).map {
-            step(r, "Closed_Fist", 1000L + 100L * it, offer = true).command
-        }
-        assertTrue(events.all { it == null })
-        assertNull(step(r, "Open_Palm", 3700L, offer = true).command)
-        assertEquals(FloatingControlRouter.Command.RECEIVE,
-            step(r, "Open_Palm", 3800L, offer = true).command)
-        assertNull(step(r, "Open_Palm", 3900L, offer = true).command)
-    }
-
-    @Test fun shortFistThenPalmAlsoReceivesOnlyWhenOfferExists() {
-        val r = FloatingControlRouter()
-        step(r, "Closed_Fist", 1000L, offer = true)
-        step(r, "Closed_Fist", 1100L, offer = true)
-        step(r, "Open_Palm", 1200L, offer = true)
-        assertEquals(FloatingControlRouter.Command.RECEIVE,
-            step(r, "Open_Palm", 1300L, offer = true).command)
-        val other = FloatingControlRouter()
-        step(other, "Closed_Fist", 1000L)
-        step(other, "Closed_Fist", 1100L)
-        step(other, "Open_Palm", 1200L)
-        assertNull(step(other, "Open_Palm", 1300L).command)
-    }
-
-    @Test fun pendingReceiveSuppressesPalmToFistGrabAndAllClicks() {
-        val r = FloatingControlRouter()
-        step(r, "Open_Palm", 1000L, offer = true)
-        step(r, "Open_Palm", 1100L, offer = true)
-        val events = (0..26).map {
-            step(r, "Closed_Fist", 1200L + it * 100L, offer = true).command
-        }
-        assertTrue(events.all { it == null })
-        step(r, "Open_Palm", 3900L, offer = true)
-        assertEquals(FloatingControlRouter.Command.RECEIVE,
-            step(r, "Open_Palm", 4000L, offer = true).command)
-    }
-
-    @Test fun onePalmFrameCannotRearmAfterConsumedGrab() {
-        val r = FloatingControlRouter()
-        step(r, "Open_Palm", 1000L)
-        step(r, "Open_Palm", 1100L)
-        step(r, "Closed_Fist", 1200L)
-        assertEquals(FloatingControlRouter.Command.SEND,
-            step(r, "Closed_Fist", 1300L).command)
-        step(r, "Open_Palm", 1400L)
-        val results = (0..22).map {
-            step(r, "Closed_Fist", 1500L + it * 100L).command
-        }
-        assertTrue(results.all { it == null })
+    @Test fun noClickAfterSwipeAndFist() {
+        val r=FloatingControlRouter()
+        step(r,"Open_Palm",1000,py=.80f)
+        step(r,"Open_Palm",1100,py=.80f)
+        assertEquals(FloatingControlRouter.Command.SWIPE_UP,step(r,"Open_Palm",1300,py=.40f).command)
+        step(r,"Closed_Fist",1400)
+        assertNull(step(r,"Closed_Fist",1500).command)
+        assertNull(step(r,"Closed_Fist",2000).command)
     }
 
     private fun facingStep(
@@ -134,7 +67,7 @@ class FloatingControlRouterTest {
         py: Float = .5f
     ): FloatingControlRouter.Decision = r.accept(
         pose, .90f, .50f, py, null, null,
-        time, receivingOffer = false, youtubeForeground = false,
+        time, youtubeForeground = false,
         rawCategory = pose, palmFacingForSwipe = facing
     )
 
@@ -171,15 +104,6 @@ class FloatingControlRouterTest {
         assertNull(facingStep(r, "Open_Palm", 4000L, true, .50f).command)
         assertEquals(FloatingControlRouter.Command.SWIPE_DOWN,
             facingStep(r, "Open_Palm", 4140L, true, .68f).command)
-    }
-
-    @Test fun palmBackOrientationNeverChangesGrabBehavior() {
-        val r = FloatingControlRouter()
-        facingStep(r, "Open_Palm", 1000L, false)
-        facingStep(r, "Open_Palm", 1100L, false)
-        assertNull(facingStep(r, "Closed_Fist", 1200L, false).command)
-        assertEquals(FloatingControlRouter.Command.SEND,
-            facingStep(r, "Closed_Fist", 1300L, false).command)
     }
 
     @Test fun openPalmSwipeUpRoutesWithoutTriggeringFileGrab() {
@@ -254,8 +178,8 @@ class FloatingControlRouterTest {
             it.command == FloatingControlRouter.Command.SWIPE_LEFT
         })
         assertFalse(events.any {
-            it.command == FloatingControlRouter.Command.SEND ||
-                it.command == FloatingControlRouter.Command.RECEIVE
+            it.command == FloatingControlRouter.Command.TAP ||
+                it.command == FloatingControlRouter.Command.REPEAT_TAP
         })
         assertNull(step(router, "Closed_Fist", 1600L).command)
     }
@@ -290,20 +214,11 @@ class FloatingControlRouterTest {
         assertFalse(step(r, "Pointing_Up", 3200L, ix = .4f, iy = .5f).pointer?.click ?: true)
     }
 
-    @Test fun classifiedHandAt60PercentCanTriggerOnePointFiveSecondTap() {
-        val r = FloatingControlRouter()
-        val actions = (0..25).map {
-            r.accept("Closed_Fist", .60f, null, null, null, null,
-                1000L + it * 100L, false, false).command
-        }
-        assertEquals(1, actions.count { it == FloatingControlRouter.Command.TAP })
-    }
-
     @Test fun weakRecognitionDoesNotTriggerActions() {
         val r = FloatingControlRouter()
         val events = (0..34).map {
             r.accept("Closed_Fist", .40f, null, null, null, null,
-                1000L + it * 100L, false, false)
+                1000L + it * 100L, false)
         }
         assertTrue(events.all { it.command == null })
     }
@@ -348,7 +263,7 @@ class FloatingControlRouterTest {
         val r = FloatingControlRouter()
         step(r, "Open_Palm", 1000L, py = .8f)
         val weakFist = r.accept("", .45f, .5f, .3f, null, null,
-            1120L, false, false, "Closed_Fist")
+            1120L, false, rawCategory = "Closed_Fist")
         assertNull(weakFist.command)
         assertNull(step(r, "None", 1250L, py = .1f).command)
     }
@@ -370,17 +285,11 @@ class FloatingControlRouterTest {
             step(right, "None", 1130L, px = .60f).command)
     }
 
-    @Test fun receivingOfferDisablesTrackedHandSwipes() {
-        val r = FloatingControlRouter()
-        step(r, "Open_Palm", 1000L, offer = true, py = .8f)
-        assertNull(step(r, "None", 1140L, offer = true, py = .25f).command)
-    }
-
     @Test fun lowConfidenceOpenPalmCanBeTrackedOnlyWhenLandmarksRemain() {
         val r = FloatingControlRouter()
         step(r, "Open_Palm", 1000L, py = .80f)
         assertEquals(FloatingControlRouter.Command.SWIPE_UP,
             r.accept("", .4f, .5f, .42f, null, null,
-                1150L, false, false, "Open_Palm").command)
+                1150L, false, rawCategory = "Open_Palm").command)
     }
 }

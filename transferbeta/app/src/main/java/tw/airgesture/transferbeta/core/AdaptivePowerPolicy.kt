@@ -3,7 +3,7 @@ package tw.airgesture.transferbeta.core
 /**
  * Adaptive inference scheduling only; the physical camera sensor stays active
  * while the screen is unlocked. This must not block the first recognized hand
- * or an offered file's receive gesture.
+ * after standby.
  */
 class AdaptivePowerPolicy(
     private val idleIntervalMs: Long = 1550L,
@@ -15,11 +15,18 @@ class AdaptivePowerPolicy(
     private val returningHandGapMs: Long = 650L
 ) {
     enum class Mode { STOPPED, ECO, ACTIVE }
+    data class Tuning(val activeMs: Long, val idleMs: Long,
+                      val keepAliveMs: Long, val deepIdleMs: Long)
+    @Volatile private var tuning: Tuning? = null
+    fun setTuning(value: Tuning?) {
+        tuning = value?.let { Tuning(it.activeMs.coerceIn(115,250),
+            it.idleMs.coerceIn(800,3000), it.keepAliveMs.coerceIn(500,5000),
+            it.deepIdleMs.coerceIn(1000,4000)) }
+    }
     @Volatile private var policy=1
     fun setPowerMode(mode:Int){policy=mode.coerceIn(0,2)}
     @Volatile private var enabled = false
     @Volatile private var screenOn = true
-    @Volatile private var receiverAwaiting = false
     private var lastInference = Long.MIN_VALUE
     @Volatile private var activeUntil = Long.MIN_VALUE
     @Volatile private var idleSince = Long.MIN_VALUE
@@ -41,7 +48,6 @@ class AdaptivePowerPolicy(
     }
     fun stop() {
         enabled = false
-        receiverAwaiting = false
         idleSince = Long.MIN_VALUE
         activeUntil = Long.MIN_VALUE
         lastHandSeenAt = Long.MIN_VALUE
@@ -49,8 +55,6 @@ class AdaptivePowerPolicy(
         motionProbeUntil = Long.MIN_VALUE
     }
 
-    /** Incoming transfer offers must remain instantly responsive. */
-    fun setReceiverAwaiting(awaiting: Boolean) { receiverAwaiting = awaiting }
 
     fun screenChanged(on: Boolean) {
         screenOn = on
@@ -66,7 +70,6 @@ class AdaptivePowerPolicy(
 
     fun mode(nowMs: Long): Mode = when {
         !enabled || !screenOn -> Mode.STOPPED
-        receiverAwaiting -> Mode.ACTIVE
         activeUntil != Long.MIN_VALUE && nowMs <= activeUntil -> Mode.ACTIVE
         motionProbeUntil != Long.MIN_VALUE && nowMs <= motionProbeUntil -> Mode.ACTIVE
         else -> Mode.ECO
@@ -101,7 +104,7 @@ class AdaptivePowerPolicy(
         }
         val interval = when (mode(nowMs)) {
             Mode.STOPPED -> return false
-            Mode.ACTIVE -> when(policy){
+            Mode.ACTIVE -> tuning?.activeMs ?: when(policy){
                 0 -> 220L
                 2 -> 115L
                 else -> if (recognitionBurstUntil != Long.MIN_VALUE &&
@@ -111,8 +114,8 @@ class AdaptivePowerPolicy(
                 if (idleSince == Long.MIN_VALUE || nowMs < idleSince)
                     idleSince = nowMs
                 if(nowMs-idleSince>=deepIdleAfterMs)
-                    when(policy){0->2600L;2->1250L;else->deepIdleIntervalMs}
-                else when(policy){0->1950L;2->950L;else->idleIntervalMs}
+                    tuning?.deepIdleMs ?: when(policy){0->2600L;2->1250L;else->deepIdleIntervalMs}
+                else tuning?.idleMs ?: when(policy){0->1950L;2->950L;else->idleIntervalMs}
             }
         }
         if (lastInference != Long.MIN_VALUE && nowMs >= lastInference &&
@@ -131,7 +134,7 @@ class AdaptivePowerPolicy(
             if (returning) recognitionBurstUntil = nowMs + firstHandBurstMs
             lastHandSeenAt = nowMs
             idleSince = nowMs
-            activeUntil = nowMs + activeKeepAliveMs
+            activeUntil = nowMs + (tuning?.keepAliveMs ?: activeKeepAliveMs)
         }
     }
 }

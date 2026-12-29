@@ -35,8 +35,6 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizer
 import tw.airgesture.transferbeta.core.AdaptivePowerPolicy
 import tw.airgesture.transferbeta.core.CameraUnlockGate
-import tw.airgesture.transferbeta.core.VisualEvent
-import tw.airgesture.transferbeta.core.VisualPhase
 import tw.airgesture.transferbeta.core.HandFeedbackPolicy
 import tw.airgesture.transferbeta.core.HandDisplayGate
 import tw.airgesture.transferbeta.core.PalmPositionTracker
@@ -52,15 +50,13 @@ import java.util.concurrent.Executors
  * Foreground camera service, started ONLY from visible TransferActivity.
  * ECO mode throttles ML inference; it cannot guarantee tiny camera sensor current.
  * Releases camera on screen off, only rebinds AFTER genuine unlock.
- * Nearby connections remain active while locked; manual user start is required
+ * Manual user start is required
  * if Android kills the entire service.
  */
 class GlobalGestureService : LifecycleService() {
     companion object {
         const val ACTION_START = "tw.airgesture.transferbeta.START_GLOBAL"
         const val ACTION_STOP = "tw.airgesture.transferbeta.STOP_GLOBAL"
-        const val ACTION_CAPTURE_SCREEN = "tw.airgesture.transferbeta.EXPLICIT_SCREEN_CAPTURE"
-        const val ACTION_CONFIRM_RECEIVE = "tw.airgesture.transferbeta.CONFIRM_RECEIVE"
         const val ACTION_SETTINGS_CHANGED = "tw.airgesture.transferbeta.SETTINGS_CHANGED"
         private const val CHANNEL = "global_grab_camera"
         private const val NOTIFICATION = 4108
@@ -71,6 +67,19 @@ class GlobalGestureService : LifecycleService() {
         @Volatile private var activeInstance: WeakReference<GlobalGestureService>? = null
 
         /** Accessibility sends changes only when the actual foreground window changes. */
+        fun cancelHeldGesture() {
+            confirmedFistAt = -1L
+            activeInstance?.get()?.let { service ->
+                try { service.cameraExecutor.execute { service.unified.reset() } }
+                catch (_: java.util.concurrent.RejectedExecutionException) {}
+            }
+        }
+        @Volatile private var confirmedFistAt = -1L
+        fun fistStillFresh(now: Long): Boolean =
+            confirmedFistAt >= 0 && now >= confirmedFistAt && now - confirmedFistAt <= 500L
+        @Volatile var confirmedTapCount = 0L
+            private set
+        fun noteConfirmedTap() { confirmedTapCount++ }
         fun onGameForegroundChanged(game: Boolean) {
             val service = activeInstance?.get() ?: return
             service.main.post {
@@ -78,8 +87,6 @@ class GlobalGestureService : LifecycleService() {
                     service.setGameSuspended(game)
             }
         }
-        @Volatile var transfer: MultiPeerTransferManager? = null
-            private set
         @Volatile var framesSeen = 0L
             private set
         @Volatile var inferences = 0L
@@ -108,7 +115,6 @@ class GlobalGestureService : LifecycleService() {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var connections: MultiPeerTransferManager
     private lateinit var overlay: GestureStatusOverlay
     private val power = AdaptivePowerPolicy()
     private val motionSampler = IdleMotionSampler()
@@ -143,9 +149,7 @@ class GlobalGestureService : LifecycleService() {
     private var cameraResumeCheck: Runnable? = null
     private var cameraRetryCount = 0
     @Volatile private var gestureCameraEnabled = true
-    @Volatile private var nearbyTransferEnabled = true
     @Volatile private var gameSuspended = false
-    @Volatile private var receivingOffer = false
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -197,9 +201,9 @@ class GlobalGestureService : LifecycleService() {
         cameraResumeCheck = null
     }
 
-    /** Stop only the front camera and all gesture visuals. Preserve nearby
-     * peers, offers, transfers and the foreground service itself. */
+    /** Release the camera and all gesture visuals. */
     private fun releaseGestureCamera() {
+        confirmedFistAt = -1L
         cameraGeneration++
         cameraBindPending = false
         cameraBound = false
@@ -225,6 +229,7 @@ class GlobalGestureService : LifecycleService() {
     /** Full camera release, not merely stopping ML inference. */
     private fun suspendCameraForScreenOff() {
         isScreenOn = false
+        confirmedFistAt = -1L
         unlockGate.screenOff()
         cancelUnlockCheck()
         cameraGeneration++ // Invalidate any asynchronous ProcessCameraProvider listener
@@ -232,7 +237,6 @@ class GlobalGestureService : LifecycleService() {
         cameraBound = false
         cameraRetryCount = 0
         power.screenChanged(false)
-        connections.setDiscoveryEnabled(false)
         provider?.unbindAll()
         overlay.dismissHand()
         GlobalGrabAccessibilityService.setCursor(null)
@@ -248,21 +252,20 @@ class GlobalGestureService : LifecycleService() {
         }
     }
 
-    /** Game suspension fully unbinds the front camera and also pauses Nearby
-     * discovery. Existing authenticated links and in-flight files stay alive. */
+    /** Game suspension fully unbinds the front camera. */
     private fun setGameSuspended(foregroundGame: Boolean) {
         val shouldPause = foregroundGame && FloatingSettings.pauseInGames(this)
         if (shouldPause == gameSuspended) return
         gameSuspended = shouldPause
         isPausedForGame = shouldPause
         if (shouldPause) {
+            confirmedFistAt = -1L
             cancelUnlockCheck()
             cameraGeneration++ // stale CameraX bind futures must not revive camera
             cameraBindPending = false
             cameraBound = false
             cameraRetryCount = 0
             power.screenChanged(false)
-            connections.setDiscoveryEnabled(false)
             provider?.unbindAll()
             overlay.dismissHand()
             overlay.dismissAction()
@@ -296,10 +299,7 @@ class GlobalGestureService : LifecycleService() {
             val state = currentUnlockState()
             if (unlockGate.confirmUnlocked(state.interactive,
                     state.keyguardLocked, state.deviceLocked)) {
-                // Nearby is independent from the camera: in transfer-only
-                // mode the screen unlock still starts advertising/discovery.
                 power.screenChanged(gestureCameraEnabled)
-                connections.resumeAfterUnlock(nearbyTransferEnabled)
                 if (gestureCameraEnabled) bindCamera()
             } else if (++cameraRetryCount <= 25) {
                 // Infrequent checks handle devices that do not dispatch
@@ -315,18 +315,9 @@ class GlobalGestureService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         reloadFloatingSettings()
-        connections = MultiPeerTransferManager(applicationContext)
         activeInstance = WeakReference(this)
         overlay = GestureStatusOverlay(applicationContext)
         actionOverlay = overlay
-        connections.onVisualEvent = { event -> overlay.showState(event) }
-        connections.onReceiverOfferState = { awaiting ->
-            if (receivingOffer != awaiting) {
-                receivingOffer = awaiting
-                power.setReceiverAwaiting(awaiting)
-                cameraExecutor.execute { unified.reset() }
-            }
-        }
         isScreenOn = powerManager.isInteractive
         if (isScreenOn) unlockGate.screenOn() else unlockGate.screenOff()
         registerReceiver(screen, IntentFilter().apply {
@@ -337,16 +328,29 @@ class GlobalGestureService : LifecycleService() {
     }
 
     private fun reloadFloatingSettings() {
+        confirmedFistAt = -1L
         power.setPowerMode(FloatingSettings.power(this))
+        power.setTuning(FloatingSettings.powerTuning(this))
         gestureCameraEnabled = FloatingSettings.gestureCamera(this)
-        nearbyTransferEnabled = FloatingSettings.nearby(this)
         // Keep v1.0.3 battery cadence: a one-shot cue never boosts AI FPS.
         actionCueEnabled = FloatingSettings.actionFeedback(this)
         palmPositionEnabled = FloatingSettings.palmPositionEnabled(this)
         val dwell = FloatingSettings.dwellMs(this)
         val sensitivity = FloatingSettings.sensitivity(this)
         cameraExecutor.execute {
-            unified = FloatingControlRouter(dwell, sensitivity)
+            unified = FloatingControlRouter(
+                pointerDwellMs = dwell,
+                sensitivity = sensitivity,
+                swipeDistance = FloatingSettings.swipeDistance(this),
+                swipeEnabled = FloatingSettings.swipeEnabled(this),
+                pointerEnabled = FloatingSettings.pointerEnabled(this),
+                pointerSpeed = FloatingSettings.pointerSpeed(this),
+                stableMs = FloatingSettings.stableMs(this),
+                repeatDelayMs = FloatingSettings.repeatDelayMs(this),
+                repeatIntervalMs = FloatingSettings.repeatIntervalMs(this),
+                singleEnabled = FloatingSettings.singleEnabled(this),
+                repeatEnabled = FloatingSettings.repeatEnabled(this)
+            )
             cursorShown = false
             palmMarkerShown = false
             palmTracker.clear()
@@ -354,6 +358,7 @@ class GlobalGestureService : LifecycleService() {
         }
         // A settings change must not leave stale position markers.
         GlobalGrabAccessibilityService.setPalm(null)
+        GlobalGrabAccessibilityService.setCursor(null)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -363,12 +368,11 @@ class GlobalGestureService : LifecycleService() {
                 val wasUsingCamera = gestureCameraEnabled
                 reloadFloatingSettings()
                 setGameSuspended(GlobalGrabAccessibilityService.gameForeground)
-                // Completely unbind the sensor when the switch is turned off;
-                // do NOT touch authenticated Nearby connections.
+                // Completely unbind the sensor when the switch is turned off.
                 if (wasUsingCamera && !gestureCameraEnabled) releaseGestureCamera()
                 if (isScreenOn && !gameSuspended) {
                     scheduleUnlockCheck(if (mayBindCamera()) 150L else 700L)
-                } else connections.setDiscoveryEnabled(false)
+                }
                 foregroundNotification()
             }
             return START_NOT_STICKY
@@ -377,27 +381,10 @@ class GlobalGestureService : LifecycleService() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_CONFIRM_RECEIVE && isActive) {
-            connections.confirmReceive()
-            return START_NOT_STICKY
-        }
-        if (intent?.action == ACTION_START && isActive) {
-            // Reopening the Activity must never restart camera or Nearby pairing.
-            return START_NOT_STICKY
-        }
-        if (intent?.action == ACTION_CAPTURE_SCREEN && isActive) {
-            main.postDelayed({
-                val accessibility = GlobalGrabBridge.accessibility?.get()
-                if (accessibility == null) {
-                    connections.reportCaptureFailure("請先啟用無障礙抓取權限")
-                } else accessibility.takeFallbackScreenshot()
-            }, 850)
-            return START_NOT_STICKY
-        }
-        if ((gestureCameraEnabled &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
-                    PackageManager.PERMISSION_GRANTED) ||
-            (!gestureCameraEnabled && !nearbyTransferEnabled)) {
+        if (intent?.action == ACTION_START && isActive) return START_NOT_STICKY
+        if (!gestureCameraEnabled ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -409,23 +396,7 @@ class GlobalGestureService : LifecycleService() {
         gameSuspended = FloatingSettings.pauseInGames(this) &&
             GlobalGrabAccessibilityService.gameForeground
         isPausedForGame = gameSuspended
-        transfer = connections
-        GlobalGrabBridge.onGrabResult = { result ->
-            main.post {
-                when (result) {
-                    is GrabResult.Link -> connections.offerLink(result.url)
-                    is GrabResult.ScreenSnapshot -> connections.offerFile(result.file,
-                        "screen-capture-" + System.currentTimeMillis() + ".png")
-                    is GrabResult.ShareStarted -> connections.reportShareStarted(result.detail)
-                    is GrabResult.Unavailable -> {
-                        connections.reportCaptureFailure(result.reason)
-                    }
-                }
-            }
-        }
-        GlobalGrabBridge.onReceiveGesture = { main.post { connections.confirmReceive() } }
-        connections.setDiscoveryEnabled(false)
-        connections.start()
+        confirmedTapCount = 0L
         power.start()
         // Foreground start from an ALREADY unlocked activity needs no long
         // face-unlock grace period. The locked/unlocking path still waits and
@@ -444,48 +415,19 @@ class GlobalGestureService : LifecycleService() {
         val stop = PendingIntent.getService(this, 32,
             Intent(this, GlobalGestureService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val screenshot = PendingIntent.getService(this, 34,
-            Intent(this, GlobalGestureService::class.java).setAction(ACTION_CAPTURE_SCREEN),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val open = PendingIntent.getActivity(this, 33,
             Intent(this, TransferActivity::class.java)
                 .putExtra("airgrab_show_settings", true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val title = when {
-            gestureCameraEnabled && nearbyTransferEnabled -> "懸浮操作 · 完整模式"
-            gestureCameraEnabled -> "懸浮操作 · 手勢模式"
-            nearbyTransferEnabled -> "懸浮操作 · 傳檔待命"
-            else -> "懸浮操作 · 功能已暫停"
-        }
-        val message = when {
-            gestureCameraEnabled && nearbyTransferEnabled ->
-                "手勢與傳檔已啟用；熄屏暫停搜尋"
-            gestureCameraEnabled ->
-                "前鏡頭手勢已啟用；附近搜尋已關閉"
-            nearbyTransferEnabled ->
-                "前鏡頭已關閉；亮屏時可收發檔案"
-            else -> "前鏡頭與附近搜尋已關閉"
-        }
         val builder = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(if (gestureCameraEnabled)
-                android.R.drawable.ic_menu_camera else android.R.drawable.ic_menu_share)
-            .setContentTitle(title)
-            .setContentText(message)
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle("懸浮操作")
+            .setContentText(if (gestureCameraEnabled) "前鏡頭手勢待命；鎖屏釋放相機" else "手勢已暫停")
             .setOngoing(true)
             .setContentIntent(open)
-        if (gestureCameraEnabled) builder.addAction(Notification.Action.Builder(
-            android.R.drawable.ic_menu_camera, "手動截圖備援", screenshot).build())
-        builder.addAction(Notification.Action.Builder(
-            android.R.drawable.ic_media_pause, "停止全部服務", stop).build())
-        // On Android 14+ a camera-type foreground service requires camera
-        // runtime permission, even when no camera is currently bound.
-        // Only request the camera FGS type in actual gesture mode.
-        val type = (if (nearbyTransferEnabled)
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0) or
-            (if (gestureCameraEnabled)
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0)
-        if (type != 0) startForeground(NOTIFICATION, builder.build(), type)
-        else mgr.notify(NOTIFICATION, builder.build())
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_pause, "停止服務", stop).build())
+        startForeground(NOTIFICATION, builder.build(),
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
     }
 
     private fun preferredCameraFps(): Range<Int>? {
@@ -553,7 +495,7 @@ class GlobalGestureService : LifecycleService() {
                 cameraRetryCount = 0
             } catch (_: Exception) {
                 // A competing camera user (including face unlock) must not
-                // destroy the Nearby service. Retry a few times after unlock.
+                // destroy the gesture service. Retry a few times after unlock.
                 cameraBindPending = false
                 cameraBound = false
                 provider?.unbindAll()
@@ -561,8 +503,7 @@ class GlobalGestureService : LifecycleService() {
                     !gameSuspended && cameraRetryCount++ < 3) {
                     scheduleUnlockCheck(1500L)
                 } else {
-                    connections.reportCaptureFailure(
-                        "前鏡頭暫時無法使用，傳檔連線仍在；請解鎖後重試")
+                    lastRecognitionError = "前鏡頭暫時無法使用，請解鎖後重試"
                 }
             }
         }, ContextCompat.getMainExecutor(this))
@@ -654,34 +595,16 @@ class GlobalGestureService : LifecycleService() {
             }
             val index = if (pose == "Pointing_Up" && marks != null &&
                 marks.size > 8) marks[8] else null
+            confirmedFistAt = if (pose == "Closed_Fist" && px != null && py != null && trustedScore >= .58f) now else -1L
+            val foreground = GlobalGrabAccessibilityService.foregroundPackage
             val output = unified.accept(pose, trustedScore, px, py,
-                index?.let { 1f - it.x() }, index?.y(), now, receivingOffer,
-                GlobalGrabAccessibilityService.isYouTubeForeground(), name,
+                index?.let { 1f - it.x() }, index?.y(), now,
+                GlobalGrabAccessibilityService.isYouTubeForeground(), foreground, name,
                 palmFacing)
-            when (val command = output.command) {
-                FloatingControlRouter.Command.SEND -> {
-                    actionCount++
-                    if (!connections.isConnected) {
-                        lastGestureAction = "無法傳送：尚未連線附近裝置"
-                        connections.reportCaptureFailure(
-                            "尚未連線附近裝置，請在兩台手機啟用懸浮操作，完成配對後再試")
-                    } else {
-                        lastGestureAction = "張掌→握拳抓取（已送至分享服務）"
-                        overlay.showState(VisualEvent(VisualPhase.CAPTURING, "正在抓取目前內容…"))
-                        GlobalGrabBridge.onGrabGesture()
-                    }
-                }
-                FloatingControlRouter.Command.RECEIVE -> {
-                    actionCount++
-                    lastGestureAction = "握拳→張掌接收（已送至傳檔服務）"
-                    GlobalGrabBridge.onReleaseGesture()
-                }
-                null -> Unit
-                else -> {
-                    actionCount++
-                    lastGestureAction = "隔空操作指令：" + command.name
-                    GlobalGrabAccessibilityService.sendControl(command)
-                }
+            output.command?.let { command ->
+                actionCount++
+                lastGestureAction = "隔空操作指令：" + command.name
+                GlobalGrabAccessibilityService.sendControl(command, foreground, now)
             }
             // The old code posted null overlay updates to the main thread on
             // every recognition. Hide only once when a visible pointer leaves.
@@ -753,15 +676,8 @@ class GlobalGestureService : LifecycleService() {
         cancelUnlockCheck()
         cameraGeneration++
         isActive = false
-        transfer = null
+        confirmedFistAt = -1L
         actionOverlay = null
-        GlobalGrabBridge.onGrabResult = null
-        GlobalGrabBridge.onReceiveGesture = null
-        connections.onVisualEvent = null
-        connections.onReceiverOfferState = null
-        power.setReceiverAwaiting(false)
-        connections.stop()
-        overlay.dismiss()
         overlay.dismissHand()
         overlay.dismissAction()
         GlobalGrabAccessibilityService.setCursor(null)
